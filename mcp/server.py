@@ -30,7 +30,7 @@ import ctxshare  # noqa: E402  (shared redaction and sanitizing helpers)
 from mcp_stdio import StdioServer, ToolError  # noqa: E402  (standard library only: nothing to install)
 from stores import GitStore, PostgresStore, StoreError  # noqa: E402
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 MAX_TITLE = 200
 MAX_SUMMARY = 20_000
 MAX_FILES = 50

@@ -85,8 +85,9 @@ class GitStore:
         if (self.dir / ".git").exists():
             if not self._symlinks_off:
                 # A teammate could commit a symlink that points at a file on the reader's PC: check them out
-                # as plain text files instead (also fixes clones made before this setting existed).
+                # as plain text files instead, and replace any links an older clone already has on disk.
                 self._git("config", "core.symlinks", "false", check=False)
+                self._replace_links()
                 self._symlinks_off = True
             return
         if not self.url:
@@ -99,11 +100,41 @@ class GitStore:
                              "Check that you have access to it and that git can sign in to GitHub.")
         self._symlinks_off = True
 
-    def _inside_notes(self, path: Path) -> bool:
-        """Only real files inside notes/: never follow a symlink out of the repository."""
+    def _replace_links(self):
+        """Remove symlinks and junctions from the working tree, and let git write plain files in their place."""
+        links = []
+        for root, dirs, files in os.walk(self.dir):  # does not descend into linked folders
+            if Path(root) == self.dir and ".git" in dirs:
+                dirs.remove(".git")
+            for name in dirs + files:
+                if _is_link(Path(root) / name):
+                    links.append(Path(root) / name)
+            dirs[:] = [d for d in dirs if not _is_link(Path(root) / d)]
+        for link in links:
+            try:
+                link.unlink()  # removes the link itself, never what it points to
+            except OSError:
+                os.rmdir(link)  # a directory link or junction on Windows
+        if links:
+            self._git("checkout", "--", *[str(p.relative_to(self.dir)) for p in links], check=False)
+
+    def _notes_dir(self) -> Path:
+        """notes/ itself must be a real folder inside the clone, not a link to somewhere else."""
+        notes = self.dir / "notes"
         try:
-            return (not path.is_symlink()
-                    and path.resolve().is_relative_to((self.dir / "notes").resolve()))
+            outside = notes.exists() and not notes.resolve().is_relative_to(self.dir.resolve())
+        except OSError:
+            outside = True
+        if _is_link(notes) or outside:
+            raise StoreError("The notes folder in the repository is a link to somewhere else, so it won't be used. "
+                             "Ask the repository owner to check notes/.")
+        return notes
+
+    def _inside_notes(self, path: Path) -> bool:
+        """Only real files and folders inside notes/: never follow a link out of the repository."""
+        try:
+            return (not _is_link(path)
+                    and path.resolve().is_relative_to(self._notes_dir().resolve()))
         except OSError:
             return False
 
@@ -171,7 +202,7 @@ class GitStore:
 
     def _notes(self) -> list[dict]:
         out = []
-        for path in (self.dir / "notes").glob("*/*.md"):
+        for path in self._notes_dir().glob("*/*.md"):
             if not self._inside_notes(path) or not self._inside_notes(path.parent):
                 continue
             m = ctxshare.read_summary(path)
@@ -209,6 +240,8 @@ class GitStore:
                 "updated_at": stamp.isoformat(timespec="seconds"), "summarizer": "claude-session",
                 "files": note["files"], "tags": note["tags"],
             }
+            if _is_link(path.parent) or not path.parent.parent.resolve().is_relative_to(self._notes_dir().resolve()):
+                raise StoreError("Refusing to write outside the notes folder (a link in the repository?).")
             path.parent.mkdir(parents=True, exist_ok=True)
             if (path.exists() and not self._inside_notes(path)) or not self._inside_notes(path.parent):
                 raise StoreError("Refusing to write outside the notes folder (a symlink in the repository?).")
@@ -333,6 +366,14 @@ def _snippet(summary: str, terms: list[str]) -> str:
                 piece = line[start:start + 200].strip()
                 return re.sub("(?i)(" + re.escape(t) + ")", r"**\1**", piece, count=1)
     return summary[:200]
+
+
+def _is_link(path: Path) -> bool:
+    """A symlink, or a Windows junction (which Python does not count as a symlink)."""
+    try:
+        return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+    except OSError:
+        return True
 
 
 def redact_url(text: str) -> str:

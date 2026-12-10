@@ -9,6 +9,7 @@ Runs the same scenario against both storage options, each in a throwaway store:
     .venv\\Scripts\\python test_two_users.py git        (one)
 """
 import asyncio
+import os
 import shutil
 import subprocess
 import sys
@@ -160,7 +161,66 @@ Tune the semantic router thresholds.
 """
 
 
+def make_dir_link(link: Path, target: Path) -> bool:
+    """A directory junction on Windows (no admin rights needed), a symlink elsewhere."""
+    if sys.platform == "win32":
+        return subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                              capture_output=True).returncode == 0
+    try:
+        link.symlink_to(target, target_is_directory=True)
+        return True
+    except OSError:
+        return False
+
+
+def check_links_on_disk():
+    """Links already on disk (an older clone, or a hand-made one) are never followed."""
+    print("\n=== links on disk ===")
+    from stores import GitStore, StoreError
+    tmp = Path(tempfile.mkdtemp(prefix="team-context-links-"))
+    try:
+        work, outside = tmp / "work", tmp / "outside"
+        (outside / "proj").mkdir(parents=True)
+        secret = outside / "proj" / "x.md"
+        secret.write_text(LEGACY_NOTE.replace("Tune the semantic router thresholds.", "TOPSECRET"), encoding="utf-8")
+        git("init", "-q", "-b", "main", str(work))
+        (work / "notes" / "real").mkdir(parents=True)
+        (work / "notes" / "real" / "a.md").write_text(LEGACY_NOTE, encoding="utf-8")
+        git("add", ".", cwd=work)
+        git("commit", "-q", "-m", "seed", cwd=work)
+        if not make_dir_link(work / "notes" / "linked", outside / "proj"):
+            print("  (skipped: this PC cannot create directory links)")
+            return
+        store = GitStore(work, url=None)
+        store._ensure_repo()
+        check(not (work / "notes" / "linked").exists() and secret.exists(),
+              "an old clone's links are removed, and what they pointed to is untouched")
+        make_dir_link(work / "notes" / "linked", outside / "proj")
+        notes = store._notes()
+        check(notes and not any("TOPSECRET" in n["summary"] for n in notes), "a link inside notes/ is ignored")
+        shutil.rmtree(work / "notes" / "linked", ignore_errors=True)
+        (work / "notes").rename(tmp / "notes-moved")
+        make_dir_link(work / "notes", outside)
+        for label, action in (("read", lambda: store._notes()),
+                              ("write", lambda: store.share({"title": "t", "summary": "s", "project": "proj",
+                                                             "branch": "", "files": [], "tags": []}, "", "eve"))):
+            try:
+                action()
+                refused = False
+            except StoreError as e:
+                refused = "link to somewhere else" in str(e) or "outside the notes folder" in str(e)
+            check(refused, f"a notes/ folder that is a link is refused ({label})")
+        check(secret.read_text(encoding="utf-8").count("TOPSECRET") == 1 and not (outside / "proj" / "t.md").exists()
+              and not list(outside.glob("*/*.md"))[1:], "nothing was written through the link")
+    finally:
+        for p in (tmp / "work" / "notes", tmp / "work" / "notes" / "linked"):
+            if p.exists() and (p.is_symlink() or getattr(p, "is_junction", lambda: False)()):
+                os.rmdir(p)  # remove links before deleting the tree, so the targets are never walked into
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 async def run_git():
+    check_links_on_disk()
     print("\n=== git storage ===")
     tmp = Path(tempfile.mkdtemp(prefix="team-context-test-"))
     try:
