@@ -56,19 +56,40 @@ def author_name() -> str:
 
 
 # Teammates' notes are untrusted input: they are printed to the terminal and loaded into Claude's context.
-CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # keeps \t and \n
+
+
+# Code points people cannot see but a model can read (Unicode Default_Ignorable_Code_Point, plus the
+# blank Braille pattern). Variation selectors can smuggle bytes after an emoji; tag characters can
+# spell out whole hidden sentences.
+INVISIBLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+    (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x2800, 0x2800),
+    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
+# Allowlist by category: letters, marks, numbers, punctuation, symbols and plain spaces.
+# Marks (M*) stay because Hindi and other scripts need them for vowel signs. Everything else goes:
+# controls, format characters, private use, surrogates, unassigned, line/paragraph separators.
+VISIBLE_CATEGORIES = ("L", "M", "N", "P", "S")
+
+
+def _is_visible(ch: str) -> bool:
+    if ch in "\t\n":
+        return True
+    cp = ord(ch)
+    if any(lo <= cp <= hi for lo, hi in INVISIBLE_RANGES):
+        return False
+    cat = unicodedata.category(ch)
+    return cat == "Zs" or cat[0] in VISIBLE_CATEGORIES
 
 
 def safe_text(text) -> str:
-    """Remove control characters and invisible Unicode.
+    """Keep only characters a reader can see: drops terminal escapes and invisible Unicode.
 
-    Drops terminal escape sequences, and every 'format' character (category Cf): zero-width
-    characters, bidi overrides and the U+E0000-E007F tag characters, which people cannot see but
-    a model can read. NFKC first, so look-alike forms (such as a small or full-width @) become
-    their plain form and get the same treatment as the original."""
-    text = unicodedata.normalize("NFKC", str(text))
-    text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
-    return CONTROL_CHARS.sub("", text)
+    NFKC first, so look-alike forms (such as a small or full-width @) become their plain form and
+    get the same treatment as the original."""
+    text = unicodedata.normalize("NFKC", str(text)).replace("\r\n", "\n")
+    return "".join(ch for ch in text if _is_visible(ch))
 
 
 def safe_line(text) -> str:
@@ -137,6 +158,26 @@ def project_of(cwd: str | None) -> tuple[str, str | None]:
     return Path(norm).name, norm
 
 
+TEMP_PATH = re.compile(r"scratch-workspaces|[\\/]AppData[\\/]Local[\\/]Temp[\\/]|^/tmp/", re.IGNORECASE)
+
+
+def files_root(files: list[str]) -> str | None:
+    """The deepest folder holding all the files, if it is a real project folder (below home)."""
+    paths = [f.replace("\\", "/") for f in files if os.path.isabs(f)]
+    if not paths:
+        return None
+    try:
+        common = os.path.commonpath(paths).replace("\\", "/")
+    except ValueError:  # different drives
+        return None
+    if common in paths:  # a single file: use its folder
+        common = os.path.dirname(common).replace("\\", "/")
+    home = str(Path.home()).replace("\\", "/").lower().rstrip("/")
+    if not common or home.startswith(common.lower().rstrip("/")):
+        return None  # the home folder itself or above it is not a project
+    return common
+
+
 def relative_to(path: str, root: str | None) -> str:
     if root:
         p, r = path.replace("\\", "/"), root.rstrip("/") + "/"
@@ -199,7 +240,15 @@ def parse_session(path: Path) -> dict | None:
         return None
     s["title"] = s["title"] or fallback_title or s["prompts"][0].splitlines()[0][:70]
     s["project"], root = project_of(s["cwd"])
+    # Files in temporary folders are gone after the session, so they mean nothing to a teammate.
+    s["files"] = [f for f in s["files"] if not TEMP_PATH.search(f)]
+    if root is None:  # no project folder: name the project after where the files actually are
+        root = files_root(s["files"])
+        if root:
+            s["project"] = Path(root).name
     s["files"] = list(dict.fromkeys(relative_to(f, root) for f in s["files"]))
+    if s["branch"] == "HEAD":  # detached HEAD / not a git repo: no useful branch name
+        s["branch"] = None
     s["tools"] = {k: v for k, v in s["tools"].items() if not HIDDEN_TOOL.match(k)}
     return s
 
