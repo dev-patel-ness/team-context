@@ -1,0 +1,2 @@
+# Optional: better summaries with Claude Haiku. ctxshare runs without it (offline summaries).
+anthropic>=2.0
