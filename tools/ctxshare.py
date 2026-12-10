@@ -41,7 +41,24 @@ def load_config() -> dict:
 
 
 def store_dir(arg: str | None) -> Path:
-    return Path(arg or os.environ.get("CTXSHARE_STORE") or load_config().get("store") or "team-context")
+    path = Path(arg or os.environ.get("CTXSHARE_STORE") or load_config().get("store") or "team-context")
+    # Pointed at the team-context repo itself rather than its notes folder: use the notes folder.
+    if path.name.lower() != "notes" and (path / "notes").is_dir():
+        path = path / "notes"
+    return path
+
+
+def empty_store_hint(store: Path) -> str:
+    where = store.resolve()
+    if not where.is_dir():
+        problem = f"Folder not found: {where}"
+    else:
+        problem = f"No notes in {where}"
+    return (f"{problem}\n"
+            "Check:\n"
+            "  1. The shared folder is set:   py ctxshare.py config --store \"<path to team-context>\\notes\"\n"
+            "  2. You have the latest notes:  git pull   (inside the team-context folder)\n"
+            "  3. Someone has exported and pushed a note.")
 
 
 def author_name() -> str:
@@ -644,11 +661,11 @@ def matches(m: dict, args) -> bool:
 
 def cmd_import(args):
     store = store_dir(args.store)
-    if not store.is_dir():
-        sys.exit(f"Shared folder not found: {store}  (set it with: ctxshare config --store PATH)")
+    if not store.is_dir() or not store_summaries(store):
+        sys.exit(empty_store_hint(store))
     items = [m for m in store_summaries(store) if matches(m, args)]
     if not items:
-        print("No team summaries match.")
+        print("No team summaries match your filters.")
         return
     here = Path(args.target).resolve().name.lower()
     labels, previews, suggested = [], [], set()
@@ -716,7 +733,10 @@ def cmd_list(args):
     store = store_dir(args.store)
     items = [m for m in store_summaries(store) if matches(m, args)] if store.is_dir() else []
     if not items:
-        print(f"Nothing in {store} yet.")
+        if store.is_dir() and store_summaries(store):
+            print("No team summaries match your filters.")
+        else:
+            print(empty_store_hint(store))
         return
     for m in items:
         print(f"{fmt_time(m.get('session_end'))}  {str(m.get('author', '?'))[:14]:<14}  "
