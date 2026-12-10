@@ -1,0 +1,87 @@
+"""Set up the team-context MCP server for one person.
+
+    py install.py --author "Your Name" --project-dir "<path to a project>" [--skills]
+
+1. Creates mcp/.venv and installs the server's packages (skipped if already there).
+2. Adds the team-context server to <project-dir>/.mcp.json (other servers there are kept).
+   Claude Code asks you to approve it the first time you open that project.
+3. With --skills: copies /share-session and /import-context to ~/.claude/skills/ (all projects).
+
+Prints what it changes. Run it again to update; it only touches the team-context entry.
+"""
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+VENV_PY = HERE / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+SKILLS = ("share-session", "import-context")
+
+
+def ensure_venv():
+    if not VENV_PY.exists():
+        print("Creating mcp/.venv ...")
+        subprocess.run([sys.executable, "-m", "venv", str(HERE / ".venv")], check=True)
+    print("Installing packages from requirements.txt ...")
+    subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "-r", str(HERE / "requirements.txt")], check=True)
+
+
+def write_mcp_json(project_dir: Path, author: str, database_url: str | None):
+    path = project_dir / ".mcp.json"
+    config = {}
+    if path.exists():
+        try:
+            config = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            sys.exit(f"{path} is not valid JSON; fix or move it first.")
+    env = {"CTXSHARE_AUTHOR": author}
+    if database_url:
+        env["DATABASE_URL"] = database_url
+    config.setdefault("mcpServers", {})["team-context"] = {
+        "command": str(VENV_PY),
+        "args": [str(HERE / "server.py")],
+        "env": env,
+    }
+    path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote the team-context server to {path}")
+    if database_url:
+        print("  Note: it holds the database password. Don't commit this .mcp.json; add it to .gitignore.")
+
+
+def copy_skills():
+    target_root = Path.home() / ".claude" / "skills"
+    for name in SKILLS:
+        target = target_root / name
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(HERE / "skills" / name / "SKILL.md", target / "SKILL.md")
+        print(f"Installed /{name} -> {target / 'SKILL.md'}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--author", required=True, help="your name, shown on the notes you share")
+    p.add_argument("--project-dir", required=True, help="project folder whose .mcp.json gets the server")
+    p.add_argument("--database-url", help="remote Postgres (postgresql://user:pass@host:port/db); default: the local container")
+    p.add_argument("--skills", action="store_true", help="also install /share-session and /import-context")
+    p.add_argument("--skip-packages", action="store_true", help="don't create the venv or install packages")
+    args = p.parse_args()
+
+    project_dir = Path(args.project_dir).resolve()
+    if not project_dir.is_dir():
+        sys.exit(f"Project folder not found: {project_dir}")
+    if not args.database_url and not (HERE / ".env").exists():
+        print("No mcp/.env found: copy .env.example to .env and set POSTGRES_PASSWORD, or pass --database-url.")
+    if not args.skip_packages:
+        ensure_venv()
+    write_mcp_json(project_dir, args.author, args.database_url)
+    if args.skills:
+        copy_skills()
+    print("\nDone. Open a new Claude Code session in the project, approve the team-context server, "
+          "then try /import-context or /share-session.")
+
+
+if __name__ == "__main__":
+    main()

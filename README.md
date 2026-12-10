@@ -9,6 +9,10 @@ pays again to rebuild the same context.
 
 Full tool docs: [tools/README.md](tools/README.md)
 
+**New: MCP server with a shared database.** Instead of exporting files and running `git pull`, Claude Code
+reads and writes notes in Postgres directly through `/share-session` and `/import-context`.
+See [mcp/README.md](mcp/README.md).
+
 ## One-time setup
 
 Clone this repo, then tell ctxshare where the notes folder is and what name to put on your notes:

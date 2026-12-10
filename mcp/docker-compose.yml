@@ -1,0 +1,30 @@
+# Postgres for the team-context MCP server (local testing on Rancher Desktop / Docker).
+#   start : docker compose up -d
+#   stop  : docker compose down          (keeps the data)
+#   reset : docker compose down -v       (deletes all notes)
+# The password comes from .env next to this file (copy .env.example to .env).
+name: team-context
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: team-context-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: team_context
+      POSTGRES_USER: team_context
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in mcp/.env}
+    ports:
+      # Only this PC can connect. To let teammates on the network connect, change to "5433:5432"
+      # and open the port in the firewall (see README).
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U team_context -d team_context"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
