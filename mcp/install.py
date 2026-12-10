@@ -29,7 +29,17 @@ def ensure_venv():
     subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "-r", str(HERE / "requirements.txt")], check=True)
 
 
-def write_mcp_json(project_dir: Path, author: str, database_url: str | None):
+def save_database_url(database_url: str):
+    """Keep the connection string (it holds a password) in mcp/.env, which git ignores, never in .mcp.json."""
+    env_path = HERE / ".env"
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    lines = [ln for ln in lines if not ln.strip().startswith("DATABASE_URL=")] + [f"DATABASE_URL={database_url}"]
+    env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    ignored = subprocess.run(["git", "-C", str(HERE), "check-ignore", "-q", str(env_path)]).returncode == 0
+    print(f"Saved the database connection to {env_path}" + ("" if ignored else "  WARNING: git does not ignore this file"))
+
+
+def write_mcp_json(project_dir: Path, author: str):
     path = project_dir / ".mcp.json"
     config = {}
     if path.exists():
@@ -37,18 +47,14 @@ def write_mcp_json(project_dir: Path, author: str, database_url: str | None):
             config = json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
             sys.exit(f"{path} is not valid JSON; fix or move it first.")
-    env = {"CTXSHARE_AUTHOR": author}
-    if database_url:
-        env["DATABASE_URL"] = database_url
+    # No secrets in here: the server reads its database settings from mcp/.env.
     config.setdefault("mcpServers", {})["team-context"] = {
         "command": str(VENV_PY),
         "args": [str(HERE / "server.py")],
-        "env": env,
+        "env": {"CTXSHARE_AUTHOR": author},
     }
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote the team-context server to {path}")
-    if database_url:
-        print("  Note: it holds the database password. Don't commit this .mcp.json; add it to .gitignore.")
 
 
 def copy_skills():
@@ -72,11 +78,13 @@ def main():
     project_dir = Path(args.project_dir).resolve()
     if not project_dir.is_dir():
         sys.exit(f"Project folder not found: {project_dir}")
-    if not args.database_url and not (HERE / ".env").exists():
+    if args.database_url:
+        save_database_url(args.database_url)
+    elif not (HERE / ".env").exists():
         print("No mcp/.env found: copy .env.example to .env and set POSTGRES_PASSWORD, or pass --database-url.")
     if not args.skip_packages:
         ensure_venv()
-    write_mcp_json(project_dir, args.author, args.database_url)
+    write_mcp_json(project_dir, args.author)
     if args.skills:
         copy_skills()
     print("\nDone. Open a new Claude Code session in the project, approve the team-context server, "

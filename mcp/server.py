@@ -58,9 +58,9 @@ def _env_file() -> dict:
 
 
 def database_url() -> str:
-    if os.environ.get("DATABASE_URL"):
-        return os.environ["DATABASE_URL"]
     env = _env_file()
+    if os.environ.get("DATABASE_URL") or env.get("DATABASE_URL"):
+        return os.environ.get("DATABASE_URL") or env["DATABASE_URL"]
     password = os.environ.get("POSTGRES_PASSWORD") or env.get("POSTGRES_PASSWORD")
     if not password:
         raise ToolError("No database configured: set DATABASE_URL, or create mcp/.env with POSTGRES_PASSWORD.")
