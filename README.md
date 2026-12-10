@@ -9,8 +9,8 @@ pays again to rebuild the same context.
 
 Full tool docs: [tools/README.md](tools/README.md)
 
-**New: MCP server with a shared database.** Instead of exporting files and running `git pull`, Claude Code
-reads and writes notes in Postgres directly through `/share-session` and `/import-context`.
+**New: the team-context MCP server.** Instead of exporting files and running `git pull`, Claude Code
+reads and writes notes directly through `/share-session` and `/import-context`, stored in this repo (default) or in Postgres.
 See [mcp/README.md](mcp/README.md).
 
 ## One-time setup
