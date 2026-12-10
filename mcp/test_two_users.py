@@ -171,6 +171,13 @@ async def run_git():
         (seed / "notes" / "smart-router").mkdir(parents=True)
         (seed / "notes" / ".gitkeep").write_text("")
         (seed / "notes" / "smart-router" / "2026-12-01_carol_3f646afe.md").write_text(LEGACY_NOTE, encoding="utf-8")
+        # A hostile teammate commits a "note" that is a symlink to a private file on the reader's PC.
+        secret = tmp / "private.md"
+        secret.write_text(LEGACY_NOTE.replace("3f646afe-8a2f", "deadbeef-0000").replace(
+            "Tune the semantic router thresholds.", "TOPSECRET contents of a private file"), encoding="utf-8")
+        blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=seed, input=str(secret),
+                              capture_output=True, text=True, check=True).stdout.strip()
+        git("update-index", "--add", "--cacheinfo", f"120000,{blob},notes/smart-router/evil.md", cwd=seed)
         git("add", ".", cwd=seed)
         git("commit", "-q", "-m", "seed", cwd=seed)
         git("push", "-q", "-u", "origin", "main", cwd=seed)
@@ -186,6 +193,9 @@ async def run_git():
             check(not err and "#3f646afe" in out and "carol" in out, "notes exported earlier with ctxshare.py are found")
             err, out = await bob.call("get_notes", ids=["3f646afe"])
             check("Tune the semantic router" in out and "router/config.yaml" in out, "and can be loaded")
+            err, out = await bob.call("search_notes", query="TOPSECRET")
+            err2, out2 = await bob.call("get_notes", ids=["deadbeef"])
+            check("TOPSECRET" not in out + out2, "a symlink committed as a note is never followed")
 
             await shared_scenario(alice, bob)
 

@@ -1,0 +1,58 @@
+{
+  "name": "team-context",
+  "version": "0.2.0",
+  "displayName": "Team context",
+  "description": "Share handoff notes about your Claude Code sessions with your team, and load teammates' notes into yours. /team-context:share-session drafts a note about the session for you to approve; /team-context:import-context finds the team's notes for this project. Notes are kept in a shared git repository (default) or Postgres. Needs Python 3 and git; no packages to install.",
+  "author": {
+    "name": "dev-patel-ness"
+  },
+  "repository": "https://github.com/dev-patel-ness/team-context",
+  "keywords": ["team", "context", "handoff", "notes", "mcp", "knowledge-sharing"],
+  "userConfig": {
+    "author_name": {
+      "type": "string",
+      "title": "Your name",
+      "description": "Shown on the notes you share. Leave empty to use your git user name.",
+      "default": ""
+    },
+    "python_command": {
+      "type": "string",
+      "title": "Python command",
+      "description": "The command that starts Python 3 on your PC: py on Windows (the Python launcher), python3 on macOS and Linux.",
+      "default": "py"
+    },
+    "storage": {
+      "type": "string",
+      "title": "Storage",
+      "description": "Where the team's notes are kept: git (the team repository) or postgres.",
+      "default": "git"
+    },
+    "repo_url": {
+      "type": "string",
+      "title": "Notes repository",
+      "description": "For git storage: the team's notes repository. Use the plain https URL; git's credential manager signs you in.",
+      "default": "https://github.com/dev-patel-ness/team-context.git"
+    },
+    "database_url": {
+      "type": "string",
+      "title": "Database URL",
+      "description": "Only for postgres storage: postgresql://user:password@host:port/database",
+      "default": "",
+      "sensitive": true
+    }
+  },
+  "mcpServers": {
+    "team-context": {
+      "command": "${user_config.python_command}",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/server.py"],
+      "env": {
+        "CTXSHARE_AUTHOR": "${user_config.author_name}",
+        "CTXSHARE_STORAGE": "${user_config.storage}",
+        "CTXSHARE_REPO_URL": "${user_config.repo_url}",
+        "DATABASE_URL": "${user_config.database_url}",
+        "PYTHONUTF8": "1",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      }
+    }
+  }
+}

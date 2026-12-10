@@ -23,22 +23,25 @@ import subprocess
 import sys
 from pathlib import Path
 
-from mcp.server import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
-
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
 sys.path.insert(0, str(HERE))
 import ctxshare  # noqa: E402  (shared redaction and sanitizing helpers)
+from mcp_stdio import StdioServer, ToolError  # noqa: E402  (standard library only: nothing to install)
 from stores import GitStore, PostgresStore, StoreError  # noqa: E402
 
+VERSION = "0.2.0"
 MAX_TITLE = 200
 MAX_SUMMARY = 20_000
 MAX_FILES = 50
 MAX_TAGS = 10
 
-mcp = MCPServer(
+STR = {"type": "string"}
+STR_LIST = {"type": "array", "items": {"type": "string"}}
+
+mcp = StdioServer(
     "team-context",
+    VERSION,
     instructions=(
         "Shared handoff notes from teammates' Claude Code sessions. "
         "Use search_notes / get_notes when earlier team work on the same project could help, and tell the user "
@@ -64,7 +67,11 @@ def _env_file() -> dict:
 
 
 def setting(name: str, default: str | None = None) -> str | None:
-    return os.environ.get(name) or _env_file().get(name) or default
+    for value in (os.environ.get(name), _env_file().get(name)):
+        # An empty value, or a ${user_config.x} placeholder the plugin host left unfilled, means "not set".
+        if value and value.strip() and not value.strip().startswith("${"):
+            return value.strip()
+    return default
 
 
 def database_url() -> str:
@@ -106,8 +113,18 @@ def store():
     return _store
 
 
+def git_user_name() -> str:
+    try:
+        r = subprocess.run(["git", "config", "user.name"], capture_output=True, text=True, timeout=10,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip()
+
+
 def me() -> str:
-    return ctxshare.safe_line(os.environ.get("CTXSHARE_AUTHOR") or ctxshare.author_name()).strip()[:80] or "unknown"
+    name = setting("CTXSHARE_AUTHOR") or git_user_name() or os.environ.get("USERNAME") or os.environ.get("USER") or ""
+    return ctxshare.safe_line(name).strip()[:80] or "unknown"
 
 
 # --------------------------------------------------------------------------- cleaning
@@ -149,7 +166,8 @@ def run(fn):
 
 # --------------------------------------------------------------------------- tools
 
-@mcp.tool()
+@mcp.tool({"title": STR, "summary": STR, "project": STR, "branch": STR, "files": STR_LIST, "tags": STR_LIST,
+           "note_id": STR}, required=("title", "summary"))
 def share_note(title: str, summary: str, project: str = "", branch: str = "",
                files: list[str] | None = None, tags: list[str] | None = None, note_id: str = "") -> str:
     """Save a handoff note about the current session for the team, so teammates can continue from it.
@@ -186,7 +204,7 @@ def share_note(title: str, summary: str, project: str = "", branch: str = "",
     return with_warning(text)
 
 
-@mcp.tool()
+@mcp.tool({"query": STR, "project": STR, "author": STR, "limit": {"type": "integer", "minimum": 1, "maximum": 50}})
 def search_notes(query: str = "", project: str = "", author: str = "", limit: int = 10) -> str:
     """Find teammates' notes. Returns ids, titles, authors, projects, dates and a short snippet.
 
@@ -209,7 +227,7 @@ def search_notes(query: str = "", project: str = "", author: str = "", limit: in
     return with_warning("\n".join(lines))
 
 
-@mcp.tool()
+@mcp.tool({"ids": STR_LIST}, required=("ids",))
 def get_notes(ids: list[str]) -> str:
     """Load full notes by id (from search_notes) into this session.
 
@@ -243,7 +261,7 @@ def get_notes(ids: list[str]) -> str:
     return with_warning("\n".join(out))
 
 
-@mcp.tool()
+@mcp.tool({})
 def list_projects() -> str:
     """List the projects that have team notes, with how many notes and the latest date."""
     rows = run(lambda: store().projects())
@@ -254,7 +272,7 @@ def list_projects() -> str:
         f"latest {when(r['latest'])}" for r in rows))
 
 
-@mcp.tool()
+@mcp.tool({"note_id": STR}, required=("note_id",))
 def delete_note(note_id: str) -> str:
     """Delete one of your own notes. Notes written by others cannot be deleted. Ask the user first."""
     title = run(lambda: store().delete(str(note_id).strip(), me()))

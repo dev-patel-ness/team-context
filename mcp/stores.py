@@ -60,6 +60,7 @@ class GitStore:
         self.url = url
         self.pull_every = pull_every
         self._last_pull = 0.0
+        self._symlinks_off = False
         self.warning = ""  # last sync problem, shown to the user with the next answer
 
     # ------------------------------------------------------------- git plumbing
@@ -82,14 +83,29 @@ class GitStore:
 
     def _ensure_repo(self):
         if (self.dir / ".git").exists():
+            if not self._symlinks_off:
+                # A teammate could commit a symlink that points at a file on the reader's PC: check them out
+                # as plain text files instead (also fixes clones made before this setting existed).
+                self._git("config", "core.symlinks", "false", check=False)
+                self._symlinks_off = True
             return
         if not self.url:
             raise StoreError("No notes repository configured: set CTXSHARE_REPO_URL to the team's git repository.")
         self.dir.parent.mkdir(parents=True, exist_ok=True)
-        r = self._run(["clone", "-q", self.url, str(self.dir)], timeout=180)
+        r = self._run(["clone", "-q", "-c", "core.symlinks=false", self.url, str(self.dir)], timeout=180)
         if r.returncode:
-            raise StoreError(f"Could not clone the notes repository {self.url}: {_last_line(r.stderr)}. "
+            raise StoreError(f"Could not clone the notes repository {redact_url(self.url)}: "
+                             f"{redact_url(_last_line(r.stderr))}. "
                              "Check that you have access to it and that git can sign in to GitHub.")
+        self._symlinks_off = True
+
+    def _inside_notes(self, path: Path) -> bool:
+        """Only real files inside notes/: never follow a symlink out of the repository."""
+        try:
+            return (not path.is_symlink()
+                    and path.resolve().is_relative_to((self.dir / "notes").resolve()))
+        except OSError:
+            return False
 
     @contextmanager
     def _lock(self):
@@ -156,6 +172,8 @@ class GitStore:
     def _notes(self) -> list[dict]:
         out = []
         for path in (self.dir / "notes").glob("*/*.md"):
+            if not self._inside_notes(path) or not self._inside_notes(path.parent):
+                continue
             m = ctxshare.read_summary(path)
             if m:
                 out.append(_normalize(m, path))
@@ -192,6 +210,8 @@ class GitStore:
                 "files": note["files"], "tags": note["tags"],
             }
             path.parent.mkdir(parents=True, exist_ok=True)
+            if (path.exists() and not self._inside_notes(path)) or not self._inside_notes(path.parent):
+                raise StoreError("Refusing to write outside the notes folder (a symlink in the repository?).")
             path.write_text(ctxshare.write_front_matter(meta) + f"# {note['title']}\n\n{note['summary']}\n",
                             encoding="utf-8")
             self._git("add", "--", str(path.relative_to(self.dir)))
@@ -315,9 +335,14 @@ def _snippet(summary: str, terms: list[str]) -> str:
     return summary[:200]
 
 
+def redact_url(text: str) -> str:
+    """Hide a password or token written into a URL: https://user:token@host -> https://***@host."""
+    return re.sub(r"(\b[a-z][a-z0-9+.-]*://)[^/@\s]+@", r"\1***@", str(text), flags=re.IGNORECASE)
+
+
 def _last_line(text: str) -> str:
     lines = [ln.strip() for ln in (text or "").strip().splitlines() if ln.strip()]
-    return lines[-1][:200] if lines else "no details"
+    return redact_url(lines[-1][:200]) if lines else "no details"
 
 
 # =========================================================================== postgres

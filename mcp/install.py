@@ -1,35 +1,32 @@
-"""Set up the team-context MCP server for one person.
+"""Manual setup of the team-context MCP server for one project (the plugin is the easier way: see README.md).
 
     py install.py --author "Your Name" --project-dir "<path to a project>" [--skills] [--storage git|postgres]
 
-1. Creates mcp/.venv and installs the server's packages.
-2. git storage (default): checks you can reach the team repository.
-   postgres storage: saves --database-url to mcp/.env (git-ignored), or uses the local container.
-3. Adds the team-context server to <project-dir>/.mcp.json (other servers there are kept).
-   Claude Code asks you to approve it the first time you open that project.
-4. With --skills: copies /share-session and /import-context to ~/.claude/skills/ (all projects).
+1. git storage (default): checks you can reach the team repository.
+   postgres storage: checks the psycopg package, and saves --database-url to mcp/.env (git-ignored).
+2. Adds the team-context server to <project-dir>/.mcp.json (other servers there are kept). It runs with the
+   Python that runs this script; the server needs no packages for git storage.
+3. With --skills: copies /share-session and /import-context to ~/.claude/skills/ (all projects).
 
 Prints what it changes. Run it again to update; it only touches the team-context entry.
 """
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-VENV_PY = HERE / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+SKILLS_DIR = HERE.parent / "skills"
 SKILLS = ("share-session", "import-context")
+TOKEN_IN_URL = re.compile(r"(://)[^/@\s]+@")
 
 
-def ensure_venv():
-    if not VENV_PY.exists():
-        print("Creating mcp/.venv ...")
-        subprocess.run([sys.executable, "-m", "venv", str(HERE / ".venv")], check=True)
-    print("Installing packages from requirements.txt ...")
-    subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "-r", str(HERE / "requirements.txt")], check=True)
+def hide_token(text: str) -> str:
+    return TOKEN_IN_URL.sub(r"\1***@", text)
 
 
 def save_database_url(database_url: str):
@@ -54,10 +51,20 @@ def check_git_access(url: str | None) -> bool:
                        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     if r.returncode:
         detail = (r.stderr.strip().splitlines() or ["no details"])[-1]
-        print(f"Cannot reach the notes repository {url}: {detail}\n"
+        print(f"Cannot reach the notes repository {hide_token(url)}: {hide_token(detail)}\n"
               "  Check that you were invited to the repository and that `git clone` works for you.")
         return False
-    print(f"Notes repository OK: {url}")
+    print(f"Notes repository OK: {hide_token(url)}")
+    return True
+
+
+def check_psycopg() -> bool:
+    try:
+        import psycopg  # noqa: F401
+    except ImportError:
+        print(f"postgres storage needs the psycopg package. Install it with:\n"
+              f"  {sys.executable} -m pip install \"psycopg[binary]\"")
+        return False
     return True
 
 
@@ -71,7 +78,7 @@ def write_mcp_json(project_dir: Path, author: str, env_extra: dict):
             sys.exit(f"{path} is not valid JSON; fix or move it first.")
     # No secrets in here: the server reads its database settings from mcp/.env.
     config.setdefault("mcpServers", {})["team-context"] = {
-        "command": str(VENV_PY),
+        "command": sys.executable,
         "args": [str(HERE / "server.py")],
         "env": {"CTXSHARE_AUTHOR": author, **env_extra},
     }
@@ -84,7 +91,7 @@ def copy_skills():
     for name in SKILLS:
         target = target_root / name
         target.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(HERE / "skills" / name / "SKILL.md", target / "SKILL.md")
+        shutil.copy2(SKILLS_DIR / name / "SKILL.md", target / "SKILL.md")
         print(f"Installed /{name} -> {target / 'SKILL.md'}")
 
 
@@ -97,7 +104,6 @@ def main():
     p.add_argument("--repo-url", help="git storage: the notes repository (default: where this folder was cloned from)")
     p.add_argument("--database-url", help="postgres storage: postgresql://user:pass@host:port/db (default: the local container)")
     p.add_argument("--skills", action="store_true", help="also install /share-session and /import-context")
-    p.add_argument("--skip-packages", action="store_true", help="don't create the venv or install packages")
     args = p.parse_args()
 
     project_dir = Path(args.project_dir).resolve()
@@ -105,15 +111,18 @@ def main():
         sys.exit(f"Project folder not found: {project_dir}")
     env_extra = {"CTXSHARE_STORAGE": args.storage}
     if args.storage == "git":
+        if args.repo_url and TOKEN_IN_URL.search(args.repo_url):
+            sys.exit("The repository URL contains a user name or token. Use the plain URL "
+                     "(https://github.com/owner/repo.git) and let git's credential manager sign you in.")
         if args.repo_url:
             env_extra["CTXSHARE_REPO_URL"] = args.repo_url
         check_git_access(args.repo_url)
-    elif args.database_url:
-        save_database_url(args.database_url)
-    elif not (HERE / ".env").exists():
-        print("No mcp/.env found: copy .env.example to .env and set POSTGRES_PASSWORD, or pass --database-url.")
-    if not args.skip_packages:
-        ensure_venv()
+    else:
+        check_psycopg()
+        if args.database_url:
+            save_database_url(args.database_url)
+        elif not (HERE / ".env").exists():
+            print("No mcp/.env found: copy .env.example to .env and set POSTGRES_PASSWORD, or pass --database-url.")
     write_mcp_json(project_dir, args.author, env_extra)
     if args.skills:
         copy_skills()

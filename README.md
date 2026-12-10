@@ -1,67 +1,84 @@
 # team-context
 
-Shared Claude Code context for the team. Everyone exports short summaries of their useful
-Claude Code sessions here, and anyone can import them into their own sessions, so nobody
-pays again to rebuild the same context.
+Share what you learned in a Claude Code session with your team, and start your own sessions from what
+they learned. Claude writes a short handoff note about the session (goal, decisions, dead ends, files,
+next steps). You approve it, and teammates' Claude sessions can find and load it.
 
-- `tools/ctxshare.py`: the tool (one Python file, no required packages)
-- `notes/<project>/<date>_<author>_<session>.md`: the shared session summaries
+No API key is needed: the Claude you're already talking to writes the note. Notes are kept in this
+repository (`notes/`), so GitHub decides who can read and write them.
 
-Full tool docs: [tools/README.md](tools/README.md)
+## Install (once per person)
 
-**New: the team-context MCP server.** Instead of exporting files and running `git pull`, Claude Code
-reads and writes notes directly through `/share-session` and `/import-context`, stored in this repo (default) or in Postgres.
-See [mcp/README.md](mcp/README.md).
+You need:
+- **Python 3**: on Windows, `py --version` should work.
+- **git**, signed in to GitHub, with access to this private repository. Accept the invite, then check that
+  `git clone https://github.com/dev-patel-ness/team-context.git` works for you.
 
-## One-time setup
+In Claude Code (the desktop app's Code tab, or `claude` in a terminal), run:
 
-Clone this repo, then tell ctxshare where the notes folder is and what name to put on your notes:
-
-```powershell
-git clone https://github.com/dev-patel-ness/team-context.git
 ```
-```powershell
-py team-context\tools\ctxshare.py config --store "<full path to>\team-context\notes" --author "Your Name"
+/plugin install team-context --marketplace dev-patel-ness/team-context
 ```
 
-Optional, for better summaries written by Claude Haiku instead of the offline summary:
-
-```powershell
-py -m pip install -r team-context\tools\requirements.txt
+On Claude Code versions before 2.1.275, use these two commands instead:
 ```
-```powershell
-ant auth login   # or set ANTHROPIC_API_KEY
+/plugin marketplace add dev-patel-ness/team-context
+/plugin install team-context@team-context
 ```
 
-## Share your sessions
+The installer asks for a few settings. You can usually keep the defaults:
 
-```powershell
-py tools\ctxshare.py export --days 7 --dry-run
+| Setting | Default | When to change it |
+|---|---|---|
+| Your name | your git user name | If you want a different name on your notes |
+| Python command | `py` | On macOS or Linux, use `python3` |
+| Storage | `git` | Only if your team uses Postgres |
+| Notes repository | this repo | Only if your team keeps notes elsewhere |
+| Database URL | (empty) | Only for Postgres storage |
+
+Then run `/reload-plugins`, or start a new session. Run `/mcp` to check: `plugin:team-context:team-context`
+should show as connected. To change settings later, run `/plugin configure team-context@team-context`.
+
+## Use
+
+| You type | What happens |
+|---|---|
+| `/team-context:share-session` | Claude drafts a note about this session, shows it to you, and saves it after you say yes |
+| `/team-context:import-context` | Claude finds the team's notes for this project, you tick which to load, and it tells you what it learned |
+| `/team-context:import-context litellm sso` | The same, searching for those words |
+| *"Has anyone worked on the budget portal?"* | Claude searches the notes by itself |
+
+Notes appear for teammates within about 10 seconds. If you're offline, sharing still works, and the note is
+pushed the next time you're online.
+
+## Updates
+
+New versions arrive when the plugin's version number changes. To get them automatically, run `/plugin`,
+open **Marketplaces**, choose `team-context` and turn on auto-update. Or update by hand:
 ```
-Read the preview to make sure nothing sensitive is in it, then:
-```powershell
-py tools\ctxshare.py export --days 7
-```
-```powershell
-git add notes ; git commit -m "Notes from <your name>" ; git push
+/plugin marketplace update team-context
 ```
 
-## Use your teammates' sessions
+**For maintainers:** bump `version` in `.claude-plugin/plugin.json` with every change to the plugin, or users
+won't get it. New notes don't need a version bump.
 
-```powershell
-git pull
-```
-Then, from inside the project folder you're working in:
-```powershell
-py "<path to>\team-context\tools\ctxshare.py" import --link-claude-md
-```
-Tick the notes you want. Start Claude Code in that project folder and it loads them automatically.
+## Safety
 
-## Rules
+- Only notes are shared, never raw session transcripts. Claude shows you each note before saving it.
+- Secret-looking strings (API keys, tokens, passwords, connection strings) and email addresses are removed
+  before a note is saved.
+- Notes loaded into a session are marked as reference data, not instructions. `@` file imports, fake note
+  markers, invisible characters and symlinks are all neutralized.
+- You can only update or delete your own notes through Claude. Anyone with write access to this repo could
+  still edit a note file directly, but git history shows who did.
+- Keep this repository private, and only give access to people you trust.
 
-- This repo is private: keep it that way.
-- Only summaries go here, never raw transcripts.
-- Run `--dry-run` before your first export, and whenever a session touched secrets or customer data.
-- Only give write access to people you trust: imported notes go into Claude's context. ctxshare marks
-  them as reference data, turns `@` into `＠` so they can't pull in other files, and strips terminal
-  control characters. That lowers the risk of a tampered note but doesn't remove it.
+## What's in this repository
+
+| Path | What it is |
+|---|---|
+| `.claude-plugin/` | Plugin and marketplace manifests |
+| `skills/` | `share-session` and `import-context` |
+| `mcp/` | The MCP server (Python standard library only), tests, and the optional Postgres setup. See [mcp/README.md](mcp/README.md) |
+| `notes/` | The team's notes, one markdown file each |
+| `tools/ctxshare.py` | The older terminal tool that exports notes from session files. See [tools/README.md](tools/README.md) |

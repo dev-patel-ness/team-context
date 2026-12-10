@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "team-context",
+  "description": "Team context sharing for Claude Code",
+  "owner": {
+    "name": "dev-patel-ness"
+  },
+  "plugins": [
+    {
+      "name": "team-context",
+      "description": "Share handoff notes about your Claude Code sessions with your team, and load teammates' notes into yours.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}
