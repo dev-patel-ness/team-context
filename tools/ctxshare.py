@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 # --------------------------------------------------------------------------- settings
@@ -59,8 +60,15 @@ CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # keeps \t and \n
 
 
 def safe_text(text) -> str:
-    """Remove control characters (terminal escape sequences and the like)."""
-    return CONTROL_CHARS.sub("", str(text))
+    """Remove control characters and invisible Unicode.
+
+    Drops terminal escape sequences, and every 'format' character (category Cf): zero-width
+    characters, bidi overrides and the U+E0000-E007F tag characters, which people cannot see but
+    a model can read. NFKC first, so look-alike forms (such as a small or full-width @) become
+    their plain form and get the same treatment as the original."""
+    text = unicodedata.normalize("NFKC", str(text))
+    text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    return CONTROL_CHARS.sub("", text)
 
 
 def safe_line(text) -> str:
