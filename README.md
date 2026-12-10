@@ -58,3 +58,6 @@ Tick the notes you want. Start Claude Code in that project folder and it loads t
 - This repo is private: keep it that way.
 - Only summaries go here, never raw transcripts.
 - Run `--dry-run` before your first export, and whenever a session touched secrets or customer data.
+- Only give write access to people you trust: imported notes go into Claude's context. ctxshare marks
+  them as reference data, turns `@` into `＠` so they can't pull in other files, and strips terminal
+  control characters. That lowers the risk of a tampered note but doesn't remove it.
