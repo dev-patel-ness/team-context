@@ -33,7 +33,7 @@ from mcp_stdio import StdioServer, ToolError  # noqa: E402  (standard library on
 from stores import GitStore, PostgresStore, StoreError  # noqa: E402
 import quality  # noqa: E402
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 MAX_TITLE = 200
 MAX_SUMMARY = 20_000
 MAX_FILES = 50
@@ -370,6 +370,28 @@ def list_projects() -> str:
     return with_warning("\n".join(
         f"{show_line(r['project']) or '(no project)'}: {r['n']} note(s) from {r['people']} person(s), "
         f"latest {when(r['latest'])}" for r in rows))
+
+
+@mcp.tool({})
+def status() -> str:
+    """Check the team-context server: its version, who you are, where notes are kept, whether syncing works,
+    and whether any of your changes are still waiting to be sent. Use it when something seems wrong."""
+    lines = [f"team-context server {VERSION}, Python {sys.version.split()[0]}", f"You: {me()}"]
+    try:
+        info = store().status()
+    except StoreError as e:
+        lines.append(f"Storage problem: {e}")
+        return "\n".join(lines)
+    if info["storage"] == "git":
+        lines += [f"Storage: git, {info['repository']}", f"Local copy: {info['clone']}"]
+    else:
+        lines += [f"Storage: Postgres {info.get('postgres_version', '')}".rstrip()]
+    lines.append(f"Notes: {info['notes']} in {info['projects']} project(s)")
+    lines.append("Sync: OK" if info.get("synced") else f"Sync: FAILED. {getattr(_store, 'warning', '')}")
+    if info.get("unpushed_changes"):
+        lines.append(f"Waiting to be sent: {info['unpushed_changes']} change(s); they go out on the next "
+                     "successful sync.")
+    return "\n".join(lines)
 
 
 @mcp.tool({"note_id": STR}, required=("note_id",))

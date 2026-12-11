@@ -39,6 +39,14 @@ The installer asks for a few settings. You can usually keep the defaults:
 Then run `/reload-plugins`, or start a new session. Run `/mcp` to check: `plugin:team-context:team-context`
 should show as connected. To change settings later, run `/plugin configure team-context@team-context`.
 
+**Something not working?** Run `/team-context:doctor`. It checks:
+- Python and git;
+- the plugin install and auto-update;
+- access to the notes repository;
+- that the server starts and syncs.
+
+It explains how to fix anything it finds.
+
 ## Use
 
 | You type | What happens |
@@ -82,8 +90,26 @@ open **Marketplaces**, choose `team-context` and turn on auto-update. Or update 
 /plugin marketplace update team-context
 ```
 
-**For maintainers:** bump `version` in `.claude-plugin/plugin.json` with every change to the plugin, or users
-won't get it. New notes don't need a version bump.
+## Releasing (maintainers)
+
+Installed copies only update when the version number changes, so every change to the plugin's code needs a release:
+
+1. Bump the version in two places, `.claude-plugin/plugin.json` and `VERSION` in `mcp/server.py`:
+   - patch (`0.4.1`) for fixes;
+   - minor (`0.5.0`) for new features.
+2. Add a `## <version>` entry to `CHANGELOG.md`, saying what changed for users.
+3. Run the checks:
+   ```powershell
+   py scripts/check_release.py --base origin/main
+   ```
+   ```powershell
+   mcp\.venv\Scripts\python mcp\test_two_users.py
+   ```
+4. Commit and push. GitHub Actions runs the same checks on every push and pull request:
+   - the tests on Linux (git and Postgres) and on Windows;
+   - the release check, which fails if plugin code changed without a version bump.
+
+New notes don't need a release. Every push that touches `notes/` is scanned for secrets instead.
 
 ## Safety
 
@@ -101,7 +127,10 @@ won't get it. New notes don't need a version bump.
 | Path | What it is |
 |---|---|
 | `.claude-plugin/` | Plugin and marketplace manifests |
-| `skills/` | `share-session` and `import-context` |
+| `skills/` | `share-session`, `import-context` and `doctor` |
 | `mcp/` | The MCP server (Python standard library only), tests, and the optional Postgres setup. See [mcp/README.md](mcp/README.md) |
 | `notes/` | The team's notes, one markdown file each |
+| `scripts/` | Release check and notes secret scan (run by CI) |
+| `.github/workflows/` | CI: tests, release check, notes scan |
+| `CHANGELOG.md` | What changed in each version |
 | `tools/ctxshare.py` | The older terminal tool that exports notes from session files. See [tools/README.md](tools/README.md) |

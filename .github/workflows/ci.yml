@@ -1,0 +1,81 @@
+# Checks every change to the plugin. Notes have their own workflow (notes.yml), so sharing a note doesn't
+# rerun the whole test suite.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["notes/**"]
+  pull_request:
+    paths-ignore: ["notes/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-check:
+    name: Manifests, versions, changelog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Release check (plugin code changed => version bumped)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/check_release.py --base "$BASE"
+
+  test-linux:
+    name: Tests (Linux, git + Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: team_context
+          POSTGRES_USER: team_context
+          POSTGRES_PASSWORD: ci-only-password
+        options: >-
+          --health-cmd "pg_isready -U team_context -d team_context"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+        ports:
+          - 5433:5432
+    env:
+      POSTGRES_PASSWORD: ci-only-password
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r mcp/requirements.txt
+      - name: Two-user tests (git and Postgres)
+        run: python -u mcp/test_two_users.py
+      - name: ctxshare tests
+        working-directory: tools
+        run: python test_ctxshare.py
+
+  test-windows:
+    name: Tests (Windows, git)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "mcp>=2.3,<3"
+      - name: Two-user tests (git)
+        run: python -u mcp/test_two_users.py git
+      - name: ctxshare tests
+        working-directory: tools
+        run: python test_ctxshare.py

@@ -322,6 +322,19 @@ class GitStore:
         with self._lock():
             self._sync()
 
+    def status(self) -> dict:
+        """Health of the git store, for the status tool and the doctor."""
+        info = {"storage": "git", "repository": redact_url(self.url or "(not set)"), "clone": str(self.dir)}
+        self._ensure_repo()
+        with self._lock():
+            self._sync(force=True)
+            info["synced"] = not self.warning
+            info["unpushed_changes"] = self._ahead()
+            notes = self._notes()
+        info["notes"] = len(notes)
+        info["projects"] = len({n["project"] for n in notes})
+        return info
+
 
 def _normalize(m: dict, path: Path) -> dict:
     """One shape for notes from this server and notes exported earlier with ctxshare.py."""
@@ -467,6 +480,14 @@ class PostgresStore:
                 (author, note["title"], note["project"], note["branch"], note["summary"], note["files"],
                  note["tags"], note.get("status", ""), note.get("commit", ""))).fetchone()
         return str(row["id"]), True, True
+
+    def status(self) -> dict:
+        with self._connect() as conn:
+            row = conn.execute("SELECT count(*) AS notes, count(DISTINCT project) AS projects, "
+                               "current_setting('server_version') AS server FROM notes").fetchone()
+        return {"storage": "postgres", "database": redact_url(self.url) if "://" in self.url else "(configured)",
+                "postgres_version": row["server"], "synced": True, "notes": row["notes"],
+                "projects": row["projects"]}
 
     def in_project(self, project: str) -> list[dict]:
         with self._connect() as conn:

@@ -89,7 +89,11 @@ class User:
 
 async def shared_scenario(alice: User, bob: User):
     tools = {t.name for t in (await alice.session.list_tools()).tools}
-    check(tools == {"share_note", "search_notes", "get_notes", "list_projects", "delete_note"}, "server exposes the 5 tools")
+    check(tools == {"share_note", "search_notes", "get_notes", "list_projects", "delete_note", "status"},
+          "server exposes the 6 tools")
+    err, out = await alice.call("status")
+    check(not err and f"team-context server {server.VERSION}" in out and "You: alice" in out and "Sync: OK" in out,
+          "status reports the version, the user and a working sync")
 
     print("alice shares a note")
     err, out = await alice.call("share_note", title="Budget portal for LiteLLM", summary=HOSTILE,
@@ -381,11 +385,34 @@ async def run_git():
             err, out = await alice.call("search_notes", query="plane")
             check("Written on a plane" in out and "Showing the notes on this PC" in out,
                   "searching offline uses the local notes and warns")
+            err, out = await alice.call("status")
+            check("Sync: FAILED" in out and "Waiting to be sent: 1 change" in out,
+                  "status shows the failed sync and the change waiting to be sent")
             (tmp / "remote-away.git").rename(remote)
             err, out = await alice.call("list_projects")
             check(not err and "Note:" not in out, "back online: the warning goes away")
             err, out = await bob.call("search_notes", query="plane")
             check("Written on a plane" in out, "the offline note was pushed on the next sync")
+            err, out = await alice.call("status")
+            check("Sync: OK" in out and "Waiting to be sent" not in out, "status is clean again")
+
+        print("doctor")
+        config = tmp / "claude-config"  # an empty Claude config, so the user's real settings don't leak in
+        config.mkdir()
+
+        def doctor(repo_url):
+            return subprocess.run(
+                [sys.executable, str(HERE / "doctor.py"), "--skip-plugin-checks", "--python", sys.executable,
+                 "--repo-url", repo_url, "--clone-dir", str(tmp / "doctor-clone")],
+                capture_output=True, text=True, encoding="utf-8", timeout=300,
+                env={**get_default_environment(), "CLAUDE_CONFIG_DIR": str(config), **env("doctor")})
+
+        r = doctor(str(remote))
+        check(r.returncode == 0 and "[ok]   Server starts" in r.stdout and "[ok]   Notes sync" in r.stdout,
+              "the doctor passes on a working setup")
+        r = doctor(str(tmp / "missing.git"))
+        check(r.returncode == 1 and "[FAIL] Repository access" in r.stdout and "Fix:" in r.stdout,
+              "the doctor fails clearly, with a fix, when the repository can't be reached")
 
         print("no access to the repository")
         bad = {**env("dave"), "CTXSHARE_REPO_URL": str(tmp / "does-not-exist.git")}
