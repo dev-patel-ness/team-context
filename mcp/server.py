@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -32,7 +33,7 @@ from mcp_stdio import StdioServer, ToolError  # noqa: E402  (standard library on
 from stores import GitStore, PostgresStore, StoreError  # noqa: E402
 import quality  # noqa: E402
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 MAX_TITLE = 200
 MAX_SUMMARY = 20_000
 MAX_FILES = 50
@@ -179,8 +180,9 @@ def similar_notes(project: str, title: str, skip_id: str = "") -> list[dict]:
 
 
 def describe(r: dict) -> str:
-    status = f", {r['status']}" if r.get("status") else ""
-    return f"#{r['id']} \"{show_line(r['title'])}\" by {show_line(r['author'])}, {when(r['created_at'])}{status}"
+    status = quality.normalize_status(str(r.get("status") or ""))
+    return (f"#{show_line(r['id'])} \"{show_line(r['title'])}\" by {show_line(r['author'])}, {when(r['created_at'])}"
+            + (f", {status}" if status else ""))
 
 
 @mcp.tool({"title": STR, "summary": STR, "status": {"type": "string", "enum": list(quality.STATUSES)},
@@ -282,7 +284,8 @@ def search_notes(query: str = "", project: str = "", author: str = "", limit: in
     lines = [f"{len(rows)} note(s), best match first (recent, finished or in-progress work ranks higher). "
              "Load with get_notes(ids=[...]).", ""]
     for r in rows:
-        flags = [r["status"]] if r.get("status") else []
+        status = quality.normalize_status(str(r.get("status") or ""))
+        flags = [status] if status else []
         if is_auto(r):
             flags.append("automatic summary, less reliable")
         lines.append(f"#{r['id']}  {show_line(r['title'])}  |  {show_line(r['author'])}  |  "
@@ -290,6 +293,19 @@ def search_notes(query: str = "", project: str = "", author: str = "", limit: in
                      + (f"  |  {', '.join(flags)}" if flags else ""))
         lines.append(f"      {show_line(r['snippet'])[:300]}")
     return with_warning("\n".join(lines))
+
+
+PLAIN_PATH = re.compile(r"[A-Za-z0-9._/+-]+(/[A-Za-z0-9._+-]+)*")
+
+
+def safe_paths(files: list[str]) -> list[str]:
+    """Paths made only of ordinary characters, not starting with '-' and without '..', for use in a command."""
+    out = []
+    for f in files:
+        f = str(f).strip().replace("\\", "/")
+        if PLAIN_PATH.fullmatch(f) and not f.startswith("-") and ".." not in f.split("/"):
+            out.append(f)
+    return out
 
 
 def is_auto(r: dict) -> bool:
@@ -325,7 +341,9 @@ def get_notes(ids: list[str]) -> str:
             facts.append(f"Status: {show_line(r['status'])}.")
         commit = quality.normalize_commit(r.get("commit") or "")
         if commit:
-            files = " ".join(f'"{show_line(f)}"' for f in (r.get("files") or [])[:10])
+            # The file names come from whoever wrote the note, and this command is meant to be run: only plain
+            # paths go in, single-quoted, so a name can never add shell syntax or a git option.
+            files = " ".join(f"'{f}'" for f in safe_paths(r.get("files") or [])[:10])
             facts.append(f"Written at commit {commit[:12]}. Changes since: git log --oneline {commit[:12]}..HEAD"
                          + (f" -- {files}" if files else ""))
         if is_auto(r):

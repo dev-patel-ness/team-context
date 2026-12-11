@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import ctxshare
+import quality
 
 
 class StoreError(Exception):
@@ -335,7 +336,9 @@ def _normalize(m: dict, path: Path) -> dict:
         "files": [str(f) for f in (m.get("files") or []) if isinstance(f, str)],
         "tags": [str(t) for t in (m.get("tags") or []) if isinstance(t, str)],
         "created_at": created, "updated_at": parse_time(m.get("updated_at")) or created, "path": path,
-        "status": str(m.get("status") or ""), "commit": str(m.get("commit") or ""),
+        # A note file can be edited by hand: keep only values the server itself would write.
+        "status": quality.normalize_status(str(m.get("status") or "")) or "",
+        "commit": quality.normalize_commit(str(m.get("commit") or "")) or "",
         "summarizer": str(m.get("summarizer") or ""),
     }
 
@@ -440,7 +443,9 @@ class PostgresStore:
     def _row(self, r: dict) -> dict:
         out = {**r, "id": str(r["id"]), "summarizer": "claude-session"}
         if "commit_sha" in out:
-            out["commit"] = out.pop("commit_sha")
+            out["commit"] = quality.normalize_commit(str(out.pop("commit_sha") or "")) or ""
+        if "status" in out:
+            out["status"] = quality.normalize_status(str(out["status"] or "")) or ""
         return out
 
     def share(self, note: dict, note_id: str, author: str):
