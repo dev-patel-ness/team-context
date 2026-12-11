@@ -1,6 +1,6 @@
 {
   "name": "team-context",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "displayName": "Team context",
   "description": "Share handoff notes about your Claude Code sessions with your team, and load teammates' notes into yours. /team-context:share-session drafts a note about the session for you to approve; /team-context:import-context finds the team's notes for this project. Notes are kept in a shared git repository (default) or Postgres. Needs Python 3 and git; no packages to install.",
   "author": {

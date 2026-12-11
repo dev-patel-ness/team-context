@@ -12,6 +12,7 @@ Note ids are strings: 8 hex characters in git, numbers in Postgres.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import re
 import secrets
@@ -26,6 +27,10 @@ import quality
 
 class StoreError(Exception):
     """A problem the user can act on; the message is shown to them."""
+
+
+RATINGS = ("helpful", "outdated", "wrong")
+NOTE_ID = re.compile(r"[0-9a-f]{8}|\d{1,12}")  # git notes: 8 hex characters; Postgres notes: numbers
 
 
 def now() -> dt.datetime:
@@ -240,7 +245,7 @@ class GitStore:
                 "branch": note["branch"], "created_at": created.isoformat(timespec="seconds"),
                 "updated_at": stamp.isoformat(timespec="seconds"), "summarizer": "claude-session",
                 "status": note.get("status", ""), "commit": note.get("commit", ""),
-                "files": note["files"], "tags": note["tags"],
+                "files": note["files"], "tags": note["tags"], "supersedes": note.get("supersedes", []),
             }
             if _is_link(path.parent) or not path.parent.parent.resolve().is_relative_to(self._notes_dir().resolve()):
                 raise StoreError("Refusing to write outside the notes folder (a link in the repository?).")
@@ -255,13 +260,16 @@ class GitStore:
         return nid, not note_id, synced
 
     def search(self, query: str, project: str, author: str, limit: int) -> list[dict]:
+        """Matching notes with a relevance score, enriched with feedback and replacements."""
         self._read_prep()
-        notes = [n for n in self._notes()
+        everything = self._notes()
+        notes = [n for n in everything
                  if (not project or n["project"].lower() == project.lower())
                  and (not author or author.lower() in n["author"].lower())]
         if not query.strip():
             notes.sort(key=_newest_first)
-            return [{**n, "snippet": n["summary"][:200]} for n in notes[:limit]]
+            rows = [{**n, "score": _weight(n), "snippet": n["summary"][:200]} for n in notes[:limit]]
+            return self._enrich(rows, everything)
         include, exclude = _parse_query(query)
         scored = []
         for n in notes:
@@ -279,7 +287,8 @@ class GitStore:
             if score:
                 scored.append((score * _weight(n), n))
         scored.sort(key=lambda sn: (-sn[0], _newest_first(sn[1])))
-        return [{**n, "snippet": _snippet(n["summary"], include)} for _, n in scored[:limit]]
+        rows = [{**n, "score": s, "snippet": _snippet(n["summary"], include)} for s, n in scored[:limit]]
+        return self._enrich(rows, everything)
 
     def in_project(self, project: str) -> list[dict]:
         self._read_prep()
@@ -287,10 +296,81 @@ class GitStore:
 
     def get(self, ids: list[str]) -> list[dict]:
         self._read_prep()
+        everything = self._notes()
         wanted = {str(i).strip().lstrip("#").lower() for i in ids}
-        found = [n for n in self._notes() if n["id"] in wanted]
+        found = [n for n in everything if n["id"] in wanted]
         found.sort(key=_newest_first)
-        return found
+        return self._enrich(found, everything)
+
+    # ------------------------------------------------------------- feedback and replacements
+
+    def _feedback_dir(self) -> Path:
+        return self._notes_dir() / ".feedback"
+
+    def _feedback(self) -> dict[str, list[dict]]:
+        """note id -> [{rater, rating, comment, at}], one entry per person (their latest)."""
+        out: dict[str, list[dict]] = {}
+        root = self._feedback_dir()
+        if not root.is_dir() or _is_link(root):
+            return out
+        for path in root.glob("*/*.json"):
+            if not self._inside_notes(path) or not self._inside_notes(path.parent):
+                continue
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            rating = str(data.get("rating", "")).lower() if isinstance(data, dict) else ""
+            if rating not in RATINGS:
+                continue
+            out.setdefault(path.parent.name.lower(), []).append({
+                "rater": ctxshare.safe_line(str(data.get("rater") or path.stem))[:80],
+                "rating": rating,
+                "comment": ctxshare.safe_line(str(data.get("comment") or ""))[:500],
+                "at": parse_time(data.get("at")),
+            })
+        return out
+
+    def _enrich(self, rows: list[dict], everything: list[dict]) -> list[dict]:
+        feedback = self._feedback()
+        by_id = {n["id"]: n for n in everything}
+        replaced_by: dict[str, dict] = {}
+        for n in sorted(everything, key=_newest_first, reverse=True):  # the newest replacement wins
+            for old in n.get("supersedes", []):
+                if old != n["id"]:
+                    replaced_by[old] = {"id": n["id"], "title": n["title"]}
+        return [{**r, "feedback": feedback.get(r["id"], []), "replaced_by": replaced_by.get(r["id"]),
+                 "supersedes": [{"id": s, "title": by_id[s]["title"]} for s in r.get("supersedes", []) if s in by_id]}
+                for r in rows]
+
+    def exists(self, ids: list[str]) -> dict[str, dict]:
+        self._read_prep()
+        wanted = {str(i).strip().lstrip("#").lower() for i in ids}
+        return {n["id"]: n for n in self._notes() if n["id"] in wanted}
+
+    def rate(self, note_id: str, rater: str, rating: str, comment: str) -> str:
+        self._ensure_repo()
+        with self._lock():
+            self._sync(force=True)
+            note = self._find(note_id)
+            if not note:
+                raise StoreError(f"Note #{note_id} does not exist.")
+            if note["author"] == rater:
+                raise StoreError("You can't rate your own note. Update it instead (share_note with note_id).")
+            folder = self._feedback_dir() / note["id"]
+            path = folder / f"{ctxshare.slug(rater, 40)}.json"
+            if _is_link(folder) or (folder.exists() and not self._inside_notes(folder)):
+                raise StoreError("Refusing to write outside the notes folder (a link in the repository?).")
+            folder.mkdir(parents=True, exist_ok=True)
+            if (path.exists() and not self._inside_notes(path)) or not self._inside_notes(folder):
+                raise StoreError("Refusing to write outside the notes folder (a link in the repository?).")
+            path.write_text(json.dumps({"note": note["id"], "rater": rater, "rating": rating, "comment": comment,
+                                        "at": now().isoformat(timespec="seconds")}, indent=2) + "\n",
+                            encoding="utf-8")
+            self._git("add", "--", str(path.relative_to(self.dir)))
+            self._commit(f"Rate note: {note['title']}: {rating}"[:120], rater)
+            self._push()
+        return note["title"]
 
     def projects(self) -> list[dict]:
         self._read_prep()
@@ -313,6 +393,9 @@ class GitStore:
             if not old or old["author"] != author:
                 return None
             self._git("rm", "-q", "--", str(old["path"].relative_to(self.dir)))
+            feedback = self._feedback_dir() / old["id"]
+            if feedback.is_dir() and not _is_link(feedback):
+                self._git("rm", "-q", "-r", "--ignore-unmatch", "--", str(feedback.relative_to(self.dir)))
             self._commit(f"Delete note: {old['title']}"[:120], author)
             self._push()
         return old["title"]
@@ -353,6 +436,8 @@ def _normalize(m: dict, path: Path) -> dict:
         "status": quality.normalize_status(str(m.get("status") or "")) or "",
         "commit": quality.normalize_commit(str(m.get("commit") or "")) or "",
         "summarizer": str(m.get("summarizer") or ""),
+        "supersedes": [s for s in (str(x).strip().lower() for x in (m.get("supersedes") or []) if isinstance(x, str))
+                       if NOTE_ID.fullmatch(s)][:10],
     }
 
 
@@ -459,7 +544,53 @@ class PostgresStore:
             out["commit"] = quality.normalize_commit(str(out.pop("commit_sha") or "")) or ""
         if "status" in out:
             out["status"] = quality.normalize_status(str(out["status"] or "")) or ""
+        if "supersedes" in out:
+            out["supersedes"] = [s for s in (str(x) for x in out["supersedes"] or []) if NOTE_ID.fullmatch(s)]
         return out
+
+    def _enrich(self, conn, rows: list[dict]) -> list[dict]:
+        ids = [int(r["id"]) for r in rows]
+        if not ids:
+            return rows
+        feedback: dict[str, list[dict]] = {}
+        for f in conn.execute("SELECT note_id, rater, rating, comment, at FROM feedback WHERE note_id = ANY(%s)",
+                              (ids,)).fetchall():
+            feedback.setdefault(str(f["note_id"]), []).append(
+                {"rater": f["rater"], "rating": f["rating"], "comment": f["comment"], "at": f["at"]})
+        replaced_by: dict[str, dict] = {}
+        for n in conn.execute("SELECT id, title, supersedes FROM notes WHERE supersedes && %s::text[] "
+                              "ORDER BY created_at", ([str(i) for i in ids],)).fetchall():
+            for old in n["supersedes"]:
+                if old != str(n["id"]):
+                    replaced_by[old] = {"id": str(n["id"]), "title": n["title"]}
+        wanted = sorted({s for r in rows for s in r.get("supersedes", [])})
+        titles = {str(n["id"]): n["title"] for n in conn.execute(
+            "SELECT id, title FROM notes WHERE id = ANY(%s)", ([int(s) for s in wanted],)).fetchall()} if wanted else {}
+        return [{**r, "feedback": feedback.get(r["id"], []), "replaced_by": replaced_by.get(r["id"]),
+                 "supersedes": [{"id": s, "title": titles[s]} for s in r.get("supersedes", []) if s in titles]}
+                for r in rows]
+
+    def exists(self, ids: list[str]) -> dict[str, dict]:
+        nums = [n for n in (self._int(i) for i in ids) if n is not None]
+        if not nums:
+            return {}
+        with self._connect() as conn:
+            rows = conn.execute("SELECT id, title, author FROM notes WHERE id = ANY(%s)", (nums,)).fetchall()
+        return {str(r["id"]): self._row(r) for r in rows}
+
+    def rate(self, note_id: str, rater: str, rating: str, comment: str) -> str:
+        nid = self._int(note_id)
+        with self._connect() as conn:
+            note = nid and conn.execute("SELECT title, author FROM notes WHERE id=%s", (nid,)).fetchone()
+            if not note:
+                raise StoreError(f"Note #{note_id} does not exist.")
+            if note["author"] == rater:
+                raise StoreError("You can't rate your own note. Update it instead (share_note with note_id).")
+            conn.execute(
+                """INSERT INTO feedback (note_id, rater, rating, comment) VALUES (%s, %s, %s, %s)
+                   ON CONFLICT (note_id, rater) DO UPDATE SET rating=EXCLUDED.rating, comment=EXCLUDED.comment,
+                   at=now()""", (nid, rater, rating, comment))
+        return note["title"]
 
     def share(self, note: dict, note_id: str, author: str):
         with self._connect() as conn:
@@ -467,18 +598,22 @@ class PostgresStore:
                 nid = self._int(note_id)
                 row = nid and conn.execute(
                     """UPDATE notes SET title=%s, summary=%s, project=%s, branch=%s, files=%s, tags=%s,
-                       status=%s, commit_sha=%s, updated_at=now() WHERE id=%s AND author=%s RETURNING id""",
+                       status=%s, commit_sha=%s, supersedes=%s, updated_at=now()
+                       WHERE id=%s AND author=%s RETURNING id""",
                     (note["title"], note["summary"], note["project"], note["branch"], note["files"],
-                     note["tags"], note.get("status", ""), note.get("commit", ""), nid, author)).fetchone()
+                     note["tags"], note.get("status", ""), note.get("commit", ""), note.get("supersedes", []),
+                     nid, author)).fetchone()
                 if not row:
                     raise StoreError(f"Note #{note_id} does not exist or was written by someone else; "
                                      "you can only update your own notes.")
                 return str(row["id"]), False, True
             row = conn.execute(
-                """INSERT INTO notes (author, title, project, branch, summary, files, tags, status, commit_sha)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                """INSERT INTO notes (author, title, project, branch, summary, files, tags, status, commit_sha,
+                                      supersedes)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
                 (author, note["title"], note["project"], note["branch"], note["summary"], note["files"],
-                 note["tags"], note.get("status", ""), note.get("commit", ""))).fetchone()
+                 note["tags"], note.get("status", ""), note.get("commit", ""),
+                 note.get("supersedes", []))).fetchone()
         return str(row["id"]), True, True
 
     def status(self) -> dict:
@@ -504,26 +639,27 @@ class PostgresStore:
             where.append("author ILIKE %s")
             params.append("%" + author.replace("%", r"\%").replace("_", r"\_") + "%")
         with self._connect() as conn:
+            # Same weighting as the git store: live work over abandoned, recent over old.
+            weight = ("(CASE WHEN status = 'abandoned' THEN 0.6 ELSE 1 END)"
+                      " / (1 + extract(epoch FROM now() - updated_at) / 86400 / 120)")
             if query.strip():
                 sql = f"""
-                    SELECT id, title, author, project, created_at, status,
+                    SELECT id, title, author, project, created_at, status, supersedes,
+                           ts_rank(search, tsq) * {weight} AS score,
                            ts_headline('english', summary, tsq,
                                        'StartSel=**,StopSel=**,MaxWords=30,MinWords=12,MaxFragments=1') AS snippet
                     FROM notes, websearch_to_tsquery('english', %s) AS tsq
                     WHERE search @@ tsq {''.join(' AND ' + w for w in where)}
-                    -- same weighting as the git store: live work over abandoned, recent over old
-                    ORDER BY ts_rank(search, tsq)
-                             * (CASE WHEN status = 'abandoned' THEN 0.6 ELSE 1 END)
-                             / (1 + extract(epoch FROM now() - updated_at) / 86400 / 120) DESC,
-                             created_at DESC LIMIT %s"""
+                    ORDER BY score DESC, created_at DESC LIMIT %s"""
                 rows = conn.execute(sql, [query, *params, limit]).fetchall()
             else:
                 sql = f"""
-                    SELECT id, title, author, project, created_at, status, left(summary, 200) AS snippet
+                    SELECT id, title, author, project, created_at, status, supersedes, {weight} AS score,
+                           left(summary, 200) AS snippet
                     FROM notes {('WHERE ' + ' AND '.join(where)) if where else ''}
                     ORDER BY created_at DESC LIMIT %s"""
                 rows = conn.execute(sql, [*params, limit]).fetchall()
-        return [self._row(r) for r in rows]
+            return self._enrich(conn, [{**self._row(r), "score": float(r["score"] or 0)} for r in rows])
 
     def get(self, ids: list[str]) -> list[dict]:
         nums = [n for n in (self._int(i) for i in ids) if n is not None]
@@ -531,7 +667,7 @@ class PostgresStore:
             return []
         with self._connect() as conn:
             rows = conn.execute("SELECT * FROM notes WHERE id = ANY(%s) ORDER BY created_at DESC", (nums,)).fetchall()
-        return [self._row(r) for r in rows]
+            return self._enrich(conn, [self._row(r) for r in rows])
 
     def projects(self) -> list[dict]:
         with self._connect() as conn:

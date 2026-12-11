@@ -10,12 +10,13 @@ plugin works without `pip`. Postgres storage needs the `psycopg` package.
 
 | Tool | What it does |
 |---|---|
-| `share_note` | Checks (`dry_run`) and saves a note the calling Claude wrote: required sections, status, commit, similar notes. Update your own with `note_id` |
+| `share_note` | Checks (`dry_run`) and saves a note the calling Claude wrote: required sections, status, commit, similar notes. Update your own with `note_id`; replace older notes with `supersedes` |
 | `search_notes` | Keyword search with `"phrases"`, `-excluded` words, and project and author filters. Ranks recent, live, real summaries first |
 | `get_notes` | Loads full notes, marked as reference data and not instructions, with status and a `git log` command to see what changed since |
 | `list_projects` | Shows which projects have notes |
 | `delete_note` | Deletes one of your own notes |
 | `status` | Server version, who you are, storage, whether syncing works, changes waiting to be sent |
+| `rate_note` | Mark a teammate's note helpful, outdated or wrong, with a comment. Changes its ranking; one rating per person |
 
 Every note is cleaned on the way in: secret-looking strings are removed, and so are invisible characters.
 Notes are neutralized on the way out: `@` imports are disabled and the BEGIN/END markers can't be forged.

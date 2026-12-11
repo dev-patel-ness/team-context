@@ -20,6 +20,17 @@ CREATE TABLE IF NOT EXISTS notes (
 ALTER TABLE notes ADD COLUMN IF NOT EXISTS status     text NOT NULL DEFAULT '';
 ALTER TABLE notes ADD COLUMN IF NOT EXISTS commit_sha text NOT NULL DEFAULT '';
 
+-- Added in 0.5.0: notes a newer note replaces, and readers' feedback (one rating per person per note).
+ALTER TABLE notes ADD COLUMN IF NOT EXISTS supersedes text[] NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS feedback (
+    note_id  bigint      NOT NULL REFERENCES notes (id) ON DELETE CASCADE,
+    rater    text        NOT NULL,
+    rating   text        NOT NULL CHECK (rating IN ('helpful', 'outdated', 'wrong')),
+    comment  text        NOT NULL DEFAULT '',
+    at       timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (note_id, rater)
+);
+
 -- Keyword search: title counts most, then project and tags, then the note text and file names.
 CREATE OR REPLACE FUNCTION notes_search_update() RETURNS trigger AS $$
 BEGIN

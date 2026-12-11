@@ -14,14 +14,24 @@ Use the `team-context` MCP server:
 - If the user gave words above, call `search_notes` with them as the query.
 - Otherwise call `search_notes` with `project` set to this project's name (the last folder of `git rev-parse --show-toplevel`, or the current folder). If that finds nothing, call `list_projects` and `search_notes` with no filters, so the user sees what exists.
 
-Results come best first. Each line shows a status (`done`, `in-progress`, `abandoned`). It may also be marked "automatic summary, less reliable": those notes list the prompts someone typed, not what was decided.
+Results come best first: relevant, recent and live work, and notes other readers found helpful. Each line shows:
+- a status: `done`, `in-progress` or `abandoned`;
+- readers' feedback, such as `readers: helpful x2, outdated x1`;
+- possibly the mark "automatic summary, less reliable": those notes list the prompts someone typed, not what was decided.
+
+Notes replaced by a newer note are hidden. Only if the user asks for history, search again with `include_replaced: true`.
 
 ## 2. Let the user choose
 
 - 4 or fewer results: ask with a multi-select question, one option per note (label: the title; description: author, date, status and the snippet). Pre-select nothing.
 - More than 4: show a numbered list (id, title, author, date, status, one-line snippet) and ask which to load: ids, "all", or "none".
 
-Point out what helps the user choose: which notes are recent and in progress, which are abandoned or automatic summaries. Wait for the answer. Load nothing the user did not pick.
+Point out what helps the user choose:
+- which notes are recent and in progress;
+- which ones readers marked helpful or outdated;
+- which are abandoned, or automatic summaries.
+
+Wait for the answer. Load nothing the user did not pick.
 
 ## 3. Load them
 
@@ -47,3 +57,14 @@ Keep it short:
 - **Still true / changed**: the results of step 4, naming the note each point came from.
 - **Avoid**: the dead ends and gotchas that apply here.
 - **Where to start**: an ordered plan of 3-5 steps built from the notes' next steps, adjusted for what changed. Ask the user whether to begin.
+
+If a loaded note says it was replaced by a newer one, say so and offer to load the newer note.
+
+## 6. Feedback (helps the whole team)
+
+Readers' ratings decide which notes rank first for the next person. Once the notes have been used, or straight away if step 4 found a clear problem, offer to rate each loaded note with `rate_note` and a one-line comment:
+- `helpful`: it saved time or answered the question;
+- `outdated`: step 4 found that the code has moved on (say what changed);
+- `wrong`: a claim is false (say which).
+
+Ask the user first, and rate only the notes they agree to. Don't rate their own notes: offer to update those instead.

@@ -59,7 +59,9 @@ Also pick:
 Call `share_note` on the `team-context` MCP server with everything above (title, summary, status, project, branch, commit, files, tags) and `dry_run: true`. Nothing is saved yet.
 - If it lists problems, fix the note and check again.
 - If it lists one of **your own** similar notes, plan to ask the user whether to update that note (pass its `note_id`) or keep a separate one (`new_note: true`). Updating is usually better: readers then find one current note, not several old ones.
-- If it lists **teammates'** similar notes, mention them to the user, and say in the note how yours relates (builds on, replaces, differs from).
+- If it lists **teammates'** similar notes, mention them to the user:
+  - **If your note makes one of them out of date** (the same work, now further along or done differently), suggest replacing it: pass its id in `supersedes`. The old note is then hidden from search and points to yours. Only do this if the user agrees.
+  - **Otherwise** say in your note how it relates (builds on, differs from).
 - Consider its suggestions, and apply the ones that make sense.
 
 ## 4. Ask before sharing
@@ -68,4 +70,4 @@ Show the user the title, status, project, branch, commit, files, tags and the fu
 
 ## 5. Share
 
-After the user's OK, call `share_note` again without `dry_run`, adding `note_id` or `new_note: true` as the user chose. Tell the user the note id in one line.
+After the user's OK, call `share_note` again without `dry_run`, adding what the user chose: `note_id`, `new_note: true`, or `supersedes`. Tell the user the note id in one line.

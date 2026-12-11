@@ -54,6 +54,8 @@ It explains how to fix anything it finds.
 | `/team-context:share-session` | Claude drafts a handoff note about this session, has the server check it, shows it to you, and saves it after you say yes |
 | `/team-context:import-context` | Claude finds the team's notes for this project, you tick which to load, it checks them against the current code, and it gives you a plan to start from |
 | `/team-context:import-context litellm sso` | The same, searching for those words |
+| `/team-context:evaluate-note 9bb661fc` | Claude tests whether that note alone lets a newcomer continue, scores it out of 6, and says what's missing |
+| `/team-context:doctor` | Claude checks your setup and explains how to fix any problem |
 | *"Has anyone worked on the budget portal?"* | Claude searches the notes by itself |
 
 Notes appear for teammates within about 10 seconds. If you're offline, sharing still works, and the note is
@@ -81,6 +83,22 @@ The server refuses notes that are missing key sections, too thin, or a pasted co
 have a note on the same topic, it offers to update that note instead, so readers find one current note.
 Search ranks recent and still-relevant work first. It also flags older automatic notes, which list prompts
 rather than decisions, as less reliable.
+
+## Keeping notes useful over time
+
+- **Rate what you read.** After importing, Claude asks whether a note was `helpful`, `outdated` or `wrong`, and
+  you can add a one-line comment. Helpful notes rank higher for the next person; outdated and wrong ones sink.
+  The author sees the comments when the note is loaded.
+- **Replace, don't pile up.** When you share a note that makes a teammate's older note out of date, Claude
+  suggests replacing it. The old note is then hidden from search and points to yours.
+- **Check a note's quality** with `/team-context:evaluate-note <id>`. It tells you whether the note alone is
+  enough for someone new, and what to add.
+- **See the big picture** with `py scripts/notes_report.py ~/.team-context/repo`. It lists:
+  - notes readers call outdated or wrong;
+  - notes missing key sections;
+  - automatic summaries;
+  - stale and stalled work;
+  - the most helpful notes.
 
 ## Updates
 
@@ -127,10 +145,10 @@ New notes don't need a release. Every push that touches `notes/` is scanned for 
 | Path | What it is |
 |---|---|
 | `.claude-plugin/` | Plugin and marketplace manifests |
-| `skills/` | `share-session`, `import-context` and `doctor` |
+| `skills/` | `share-session`, `import-context`, `evaluate-note` and `doctor` |
 | `mcp/` | The MCP server (Python standard library only), tests, and the optional Postgres setup. See [mcp/README.md](mcp/README.md) |
 | `notes/` | The team's notes, one markdown file each |
-| `scripts/` | Release check and notes secret scan (run by CI) |
+| `scripts/` | Release check and notes secret scan (run by CI), and the notes health report |
 | `.github/workflows/` | CI: tests, release check, notes scan |
 | `CHANGELOG.md` | What changed in each version |
 | `tools/ctxshare.py` | The older terminal tool that exports notes from session files. See [tools/README.md](tools/README.md) |

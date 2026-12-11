@@ -3,6 +3,35 @@
 All notable changes to the team-context plugin. Installed copies update when the version changes
 (see "Releasing" in the README).
 
+## 0.5.0
+
+- **Feedback:** the new `rate_note` tool lets readers mark a teammate's note `helpful`, `outdated` or `wrong`, with
+  a short comment.
+  - Helpful notes rank higher in search; outdated and wrong ones sink.
+  - Search results show the votes, and a loaded note shows the latest comments inside its markers.
+  - One rating per person per note; rating again replaces yours. Nobody can rate their own note.
+- **Replacing notes:** `share_note` takes `supersedes`, the ids of older notes the new one replaces, anyone's.
+  - Replaced notes are hidden from search; `include_replaced` shows them.
+  - A replaced note points to its replacement, and the replacement lists what it replaces.
+- **New `/team-context:evaluate-note <id>`:**
+  - it checks whether a note, on its own, answers the six questions a newcomer has, and scores it out of 6;
+  - it checks key claims against the code, and suggests the changes that would help most;
+  - it offers to improve your own note, or to rate a teammate's.
+- **`/team-context:import-context`** shows readers' feedback, offers the newer note when one was replaced, and asks
+  whether to rate the notes you used.
+- **`/team-context:share-session`** suggests replacing a teammate's similar note when yours makes it out of date.
+- **New `scripts/notes_report.py`:** a health report on the team's notes. It covers:
+  - notes readers call outdated or wrong;
+  - notes missing key sections;
+  - automatic summaries;
+  - stale and stalled work;
+  - the most helpful notes;
+  - a table per project.
+- **Feedback storage:**
+  - git: feedback is stored in `notes/.feedback/<note>/<person>.json`, one file per person, and the secret scan
+    covers it;
+  - Postgres: a `feedback` table and a `supersedes` column, both added in place.
+
 ## 0.4.0
 
 - **New `/team-context:doctor`.** Checks Python, git, the plugin install, auto-update, access to the notes

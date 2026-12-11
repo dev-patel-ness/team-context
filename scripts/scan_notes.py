@@ -26,7 +26,7 @@ def scan(folder: Path) -> list[str]:
         if path.is_symlink():
             findings.append(f"{rel}: is a symlink (notes must be plain files)")
             continue
-        if not path.is_file() or path.suffix != ".md":
+        if not path.is_file() or path.suffix not in (".md", ".json"):  # notes, and readers' feedback
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         lines = set()
