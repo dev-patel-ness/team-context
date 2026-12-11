@@ -134,6 +134,14 @@ def _coerce(value, prop: dict, name: str):
             return str(value)
         if not isinstance(value, str):
             raise ToolError(f"{name} must be a string.")
+    elif kind == "boolean":
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in ("true", "false", "yes", "no", "1", "0"):
+            return value.strip().lower() in ("true", "yes", "1")
+        if isinstance(value, int):
+            return bool(value)
+        raise ToolError(f"{name} must be true or false.")
     elif kind == "integer":
         if isinstance(value, bool):
             raise ToolError(f"{name} must be a whole number.")

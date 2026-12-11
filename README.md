@@ -43,13 +43,36 @@ should show as connected. To change settings later, run `/plugin configure team-
 
 | You type | What happens |
 |---|---|
-| `/team-context:share-session` | Claude drafts a note about this session, shows it to you, and saves it after you say yes |
-| `/team-context:import-context` | Claude finds the team's notes for this project, you tick which to load, and it tells you what it learned |
+| `/team-context:share-session` | Claude drafts a handoff note about this session, has the server check it, shows it to you, and saves it after you say yes |
+| `/team-context:import-context` | Claude finds the team's notes for this project, you tick which to load, it checks them against the current code, and it gives you a plan to start from |
 | `/team-context:import-context litellm sso` | The same, searching for those words |
 | *"Has anyone worked on the budget portal?"* | Claude searches the notes by itself |
 
 Notes appear for teammates within about 10 seconds. If you're offline, sharing still works, and the note is
 pushed the next time you're online.
+
+## What a note contains
+
+Every note is written for a teammate who wasn't in the session:
+
+| Section | What it says |
+|---|---|
+| **TL;DR** | What this is and where it stands, in 2-3 lines |
+| **Current state** | What works, what's broken, and how to run or test it |
+| **Decisions** | Each one with why, and the alternative that was rejected |
+| **Dead ends** | What failed and why, so nobody repeats it |
+| **Gotchas** | Versions, settings, quirks, exact error messages |
+| **Next steps** | Concrete actions naming files and functions |
+| **Verified vs assumed** | What was actually tested, and what wasn't |
+
+Each note also records:
+- its **status**: done, in progress or abandoned;
+- the **git commit** it was written at, so whoever imports it can see what changed since.
+
+The server refuses notes that are missing key sections, too thin, or a pasted conversation. If you already
+have a note on the same topic, it offers to update that note instead, so readers find one current note.
+Search ranks recent and still-relevant work first. It also flags older automatic notes, which list prompts
+rather than decisions, as less reliable.
 
 ## Updates
 

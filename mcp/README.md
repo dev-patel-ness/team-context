@@ -10,9 +10,9 @@ plugin works without `pip`. Postgres storage needs the `psycopg` package.
 
 | Tool | What it does |
 |---|---|
-| `share_note` | Saves a note the calling Claude wrote. You can update your own notes with `note_id` |
-| `search_notes` | Keyword search, with `"phrases"`, `-excluded` words, and project and author filters |
-| `get_notes` | Loads full notes, marked as reference data and not instructions |
+| `share_note` | Checks (`dry_run`) and saves a note the calling Claude wrote: required sections, status, commit, similar notes. Update your own with `note_id` |
+| `search_notes` | Keyword search with `"phrases"`, `-excluded` words, and project and author filters. Ranks recent, live, real summaries first |
+| `get_notes` | Loads full notes, marked as reference data and not instructions, with status and a `git log` command to see what changed since |
 | `list_projects` | Shows which projects have notes |
 | `delete_note` | Deletes one of your own notes |
 

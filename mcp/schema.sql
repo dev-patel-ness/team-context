@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS notes (
     search      tsvector
 );
 
+-- Added in 0.3.0: where the work stands, and the commit the note was written at.
+ALTER TABLE notes ADD COLUMN IF NOT EXISTS status     text NOT NULL DEFAULT '';
+ALTER TABLE notes ADD COLUMN IF NOT EXISTS commit_sha text NOT NULL DEFAULT '';
+
 -- Keyword search: title counts most, then project and tags, then the note text and file names.
 CREATE OR REPLACE FUNCTION notes_search_update() RETURNS trigger AS $$
 BEGIN

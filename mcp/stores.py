@@ -238,6 +238,7 @@ class GitStore:
                 "id": full_id, "title": note["title"], "author": author, "project": note["project"],
                 "branch": note["branch"], "created_at": created.isoformat(timespec="seconds"),
                 "updated_at": stamp.isoformat(timespec="seconds"), "summarizer": "claude-session",
+                "status": note.get("status", ""), "commit": note.get("commit", ""),
                 "files": note["files"], "tags": note["tags"],
             }
             if _is_link(path.parent) or not path.parent.parent.resolve().is_relative_to(self._notes_dir().resolve()):
@@ -275,9 +276,13 @@ class GitStore:
                     break
                 score += 3 * found[0] + 2 * found[1] + found[2]
             if score:
-                scored.append((score, n))
+                scored.append((score * _weight(n), n))
         scored.sort(key=lambda sn: (-sn[0], _newest_first(sn[1])))
         return [{**n, "snippet": _snippet(n["summary"], include)} for _, n in scored[:limit]]
+
+    def in_project(self, project: str) -> list[dict]:
+        self._read_prep()
+        return [n for n in self._notes() if n["project"].lower() == project.lower()]
 
     def get(self, ids: list[str]) -> list[dict]:
         self._read_prep()
@@ -330,7 +335,21 @@ def _normalize(m: dict, path: Path) -> dict:
         "files": [str(f) for f in (m.get("files") or []) if isinstance(f, str)],
         "tags": [str(t) for t in (m.get("tags") or []) if isinstance(t, str)],
         "created_at": created, "updated_at": parse_time(m.get("updated_at")) or created, "path": path,
+        "status": str(m.get("status") or ""), "commit": str(m.get("commit") or ""),
+        "summarizer": str(m.get("summarizer") or ""),
     }
+
+
+def _weight(n: dict) -> float:
+    """Rank useful notes first: real summaries over prompt lists, live work over abandoned, recent over old."""
+    w = 0.5 if n.get("summarizer") == "offline" else 1.0
+    if n.get("status") == "abandoned":
+        w *= 0.6
+    t = n.get("updated_at") or n.get("created_at")
+    if t:
+        age_days = max(0.0, (now() - t).total_seconds() / 86400)
+        w *= 1 / (1 + age_days / 120)  # a 4-month-old note counts half as much as today's
+    return w
 
 
 def _newest_first(n: dict):
@@ -419,7 +438,10 @@ class PostgresStore:
         return int(s) if s.isdigit() else None
 
     def _row(self, r: dict) -> dict:
-        return {**r, "id": str(r["id"])}
+        out = {**r, "id": str(r["id"]), "summarizer": "claude-session"}
+        if "commit_sha" in out:
+            out["commit"] = out.pop("commit_sha")
+        return out
 
     def share(self, note: dict, note_id: str, author: str):
         with self._connect() as conn:
@@ -427,19 +449,25 @@ class PostgresStore:
                 nid = self._int(note_id)
                 row = nid and conn.execute(
                     """UPDATE notes SET title=%s, summary=%s, project=%s, branch=%s, files=%s, tags=%s,
-                       updated_at=now() WHERE id=%s AND author=%s RETURNING id""",
+                       status=%s, commit_sha=%s, updated_at=now() WHERE id=%s AND author=%s RETURNING id""",
                     (note["title"], note["summary"], note["project"], note["branch"], note["files"],
-                     note["tags"], nid, author)).fetchone()
+                     note["tags"], note.get("status", ""), note.get("commit", ""), nid, author)).fetchone()
                 if not row:
                     raise StoreError(f"Note #{note_id} does not exist or was written by someone else; "
                                      "you can only update your own notes.")
                 return str(row["id"]), False, True
             row = conn.execute(
-                """INSERT INTO notes (author, title, project, branch, summary, files, tags)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                """INSERT INTO notes (author, title, project, branch, summary, files, tags, status, commit_sha)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
                 (author, note["title"], note["project"], note["branch"], note["summary"], note["files"],
-                 note["tags"])).fetchone()
+                 note["tags"], note.get("status", ""), note.get("commit", ""))).fetchone()
         return str(row["id"]), True, True
+
+    def in_project(self, project: str) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT id, title, author, status, created_at FROM notes "
+                                "WHERE lower(project) = lower(%s)", (project,)).fetchall()
+        return [self._row(r) for r in rows]
 
     def search(self, query: str, project: str, author: str, limit: int) -> list[dict]:
         where, params = [], []
@@ -452,16 +480,20 @@ class PostgresStore:
         with self._connect() as conn:
             if query.strip():
                 sql = f"""
-                    SELECT id, title, author, project, created_at,
+                    SELECT id, title, author, project, created_at, status,
                            ts_headline('english', summary, tsq,
                                        'StartSel=**,StopSel=**,MaxWords=30,MinWords=12,MaxFragments=1') AS snippet
                     FROM notes, websearch_to_tsquery('english', %s) AS tsq
                     WHERE search @@ tsq {''.join(' AND ' + w for w in where)}
-                    ORDER BY ts_rank(search, tsq) DESC, created_at DESC LIMIT %s"""
+                    -- same weighting as the git store: live work over abandoned, recent over old
+                    ORDER BY ts_rank(search, tsq)
+                             * (CASE WHEN status = 'abandoned' THEN 0.6 ELSE 1 END)
+                             / (1 + extract(epoch FROM now() - updated_at) / 86400 / 120) DESC,
+                             created_at DESC LIMIT %s"""
                 rows = conn.execute(sql, [query, *params, limit]).fetchall()
             else:
                 sql = f"""
-                    SELECT id, title, author, project, created_at, left(summary, 200) AS snippet
+                    SELECT id, title, author, project, created_at, status, left(summary, 200) AS snippet
                     FROM notes {('WHERE ' + ' AND '.join(where)) if where else ''}
                     ORDER BY created_at DESC LIMIT %s"""
                 rows = conn.execute(sql, [*params, limit]).fetchall()
