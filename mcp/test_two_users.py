@@ -316,8 +316,12 @@ def check_links_on_disk():
               and not list(outside.glob("*/*.md"))[1:], "nothing was written through the link")
     finally:
         for p in (tmp / "work" / "notes", tmp / "work" / "notes" / "linked"):
-            if p.exists() and (p.is_symlink() or getattr(p, "is_junction", lambda: False)()):
-                os.rmdir(p)  # remove links before deleting the tree, so the targets are never walked into
+            # Remove links before deleting the tree, so the targets are never walked into:
+            # a symlink is unlinked (Linux, macOS), a Windows junction is removed with rmdir.
+            if p.is_symlink():
+                p.unlink()
+            elif getattr(p, "is_junction", lambda: False)():
+                os.rmdir(p)
         shutil.rmtree(tmp, ignore_errors=True)
 
 
